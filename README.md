@@ -33,6 +33,14 @@ Windows 10/11 的系统通知（`NotifyIcon.ShowBalloonTip` / Toast）很容易�
 
 停止：右键托盘图标 → **退出**
 
+## 开机自启动
+
+- 首次运行会自动开启：在系统的启动文件夹（`shell:startup`）里创建「喝水提醒.lnk」，指向 `start-water-reminder.vbs`
+- 关闭：右键托盘图标 → 取消勾选「开机自动启动」
+- 关闭后不会被再次自动打开（你的选择记录在注册表 `HKCU\Software\WaterReminder` 的 `AutoStartChoice`）
+- 程序目录被移动后重新运行，会自动刷新快捷方式指向，不会失效
+- 每次切换开关都会在右下角弹窗提示当前状态
+
 ## 修改提醒间隔
 
 默认 30 分钟。可以改脚本参数，例如改成 45 分钟：
