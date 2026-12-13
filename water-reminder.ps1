@@ -31,6 +31,7 @@ if (-not $script:Mutex.WaitOne(0)) { exit 0 }
 $script:AppDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $script:Launcher = Join-Path $script:AppDir 'start-water-reminder.vbs'
 $script:StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) '喝水提醒.lnk'
+$script:RegPath = 'HKCU:\Software\WaterReminder'
 
 $script:IntervalMinutes = $IntervalMinutes
 $script:NextAt = (Get-Date).AddMinutes($IntervalMinutes)
@@ -210,6 +211,34 @@ $script:ShowToast = {
     $script:ToastTimer.Start()
 }
 
+# ---------- 开机自启：在启动文件夹放一个指向启动器的快捷方式 ----------
+$script:SetStartup = {
+    param([bool]$Enable)
+
+    try {
+        if ($Enable) {
+            $ws = New-Object -ComObject WScript.Shell
+            $sc = $ws.CreateShortcut($script:StartupLnk)
+            $sc.TargetPath = $script:Launcher
+            $sc.WorkingDirectory = $script:AppDir
+            $sc.Description = '喝水提醒'
+            $sc.Save()
+        }
+        elseif (Test-Path -LiteralPath $script:StartupLnk) {
+            Remove-Item -LiteralPath $script:StartupLnk -Force
+        }
+
+        # 记录用户的选择，避免关掉之后下次启动又被自动打开
+        if (-not (Test-Path -LiteralPath $script:RegPath)) { $null = New-Item -Path $script:RegPath -Force }
+        $null = New-ItemProperty -Path $script:RegPath -Name 'AutoStartChoice' -Value ([int]$Enable) -PropertyType DWord -Force
+        return $true
+    }
+    catch {
+        $script:ShowToast.Invoke('设置开机启动失败', $_.Exception.Message)
+        return $false
+    }
+}
+
 # ---------- 右键菜单 ----------
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
@@ -267,21 +296,11 @@ $script:miDelay30.Add_Click({ $script:NextAt = (Get-Date).AddMinutes(30) })
 $script:miDelay60.Add_Click({ $script:NextAt = (Get-Date).AddMinutes(60) })
 
 $script:miAuto.Add_Click({
-    try {
-        if (Test-Path -LiteralPath $script:StartupLnk) {
-            Remove-Item -LiteralPath $script:StartupLnk -Force
-        }
-        else {
-            $ws = New-Object -ComObject WScript.Shell
-            $sc = $ws.CreateShortcut($script:StartupLnk)
-            $sc.TargetPath = $script:Launcher
-            $sc.WorkingDirectory = $script:AppDir
-            $sc.Description = '喝水提醒'
-            $sc.Save()
-        }
-    }
-    catch {
-        $script:ShowToast.Invoke('设置开机启动失败', $_.Exception.Message)
+    $enable = -not (Test-Path -LiteralPath $script:StartupLnk)
+    if ($script:SetStartup.Invoke($enable)) {
+        if ($enable) { $msg = '已开启，下次登录 Windows 会自动运行。' }
+        else { $msg = '已关闭，下次登录 Windows 不再自动运行。' }
+        $script:ShowToast.Invoke('开机自动启动', $msg)
     }
 })
 
@@ -325,6 +344,21 @@ $script:timer.Add_Tick({
 $script:ctx = New-Object System.Windows.Forms.ApplicationContext
 $script:timer.Start()
 
+# 首次运行默认开启开机自启；用户手动关闭过后不再自动打开
+$script:AutoStartHint = ''
+if (Test-Path -LiteralPath $script:StartupLnk) {
+    $null = $script:SetStartup.Invoke($true)   # 刷新快捷方式目标，兼容程序目录被移动
+}
+else {
+    $choice = $null
+    if (Test-Path -LiteralPath $script:RegPath) {
+        $choice = (Get-ItemProperty -Path $script:RegPath -Name 'AutoStartChoice' -ErrorAction SilentlyContinue).AutoStartChoice
+    }
+    if ($null -eq $choice -and $script:SetStartup.Invoke($true)) {
+        $script:AutoStartHint = '已设为开机自启，可在右键菜单关闭。'
+    }
+}
+
 if ($Preview) {
     $script:ShowToast.Invoke('该喝水了', "弹窗预览：每 $([int]$script:IntervalMinutes) 分钟提醒一次喝水，今日已喝 0 杯。")
     $previewTimer = New-Object System.Windows.Forms.Timer
@@ -337,7 +371,9 @@ if ($Preview) {
     $script:PreviewTimer = $previewTimer
 }
 else {
-    $script:ShowToast.Invoke('喝水提醒已启动', "每 $([int]$script:IntervalMinutes) 分钟在右下角提醒你喝一次水，第一次提醒在 $($script:NextAt.ToString('HH:mm'))。")
+    $startMsg = "每 $([int]$script:IntervalMinutes) 分钟在右下角提醒你喝一次水，第一次提醒在 $($script:NextAt.ToString('HH:mm'))。"
+    if ($script:AutoStartHint) { $startMsg = $startMsg + $script:AutoStartHint }
+    $script:ShowToast.Invoke('喝水提醒已启动', $startMsg)
 }
 
 [System.Windows.Forms.Application]::Run($script:ctx)
